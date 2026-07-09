@@ -391,6 +391,54 @@ body {
   margin: 0;
 }
 
+.sheet-selection-title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: var(--sw-text);
+}
+
+.sheet-selection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sheet-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1px solid var(--sw-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.sheet-option input {
+  margin-top: 3px;
+}
+
+.sheet-option span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.sheet-option strong {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--sw-navy);
+}
+
+.sheet-option small {
+  overflow-wrap: anywhere;
+  color: var(--sw-text-muted);
+}
+
+.wizard-card.step-1 .card-footer {
+  gap: 12px;
+  align-items: center;
+}
+
 .upload-container {
   text-align: center;
   padding: 24px 0;

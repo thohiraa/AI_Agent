@@ -1,6 +1,20 @@
-import { useState, useRef } from 'react';
-import { apiCall } from '../api';
+import { useRef, useState } from 'react';
 import { Folder } from 'lucide-react';
+import { apiCall } from '../api';
+
+interface IngestedSheet {
+  name: string;
+  file_name?: string;
+  original_name?: string;
+  rows: number;
+  columns: number;
+}
+
+interface IngestResponse {
+  run_id: string;
+  sheet_count: number;
+  sheets: IngestedSheet[];
+}
 
 interface FileIngestionCardProps {
   onNext: (runId: string) => void;
@@ -11,54 +25,79 @@ export default function FileIngestionCard({ onNext, onCancel }: FileIngestionCar
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [ingestResult, setIngestResult] = useState<IngestResponse | null>(null);
+  const [selectedSheets, setSelectedSheets] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const processFile = async (file: File) => {
+  const processFiles = async (files: File[]) => {
     setLoading(true);
     setError(null);
     const formData = new FormData();
-    formData.append('file', file);
+    files.forEach(file => formData.append('file', file));
 
     try {
-      const response = await apiCall('/sharesync/ingest', formData, true);
-      setTimeout(() => {
+      const response: IngestResponse = await apiCall('/sharesync/ingest', formData, true);
+      if (response.sheet_count === 1) {
         onNext(response.run_id);
-      }, 500);
+        return;
+      }
+      setIngestResult(response);
+      setSelectedSheets(response.sheets.map(sheet => sheet.name));
+      setLoading(false);
     } catch (err: any) {
       setError(err.message);
       setLoading(false);
     }
   };
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    await processFile(file);
+  const handleUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    if (files.length) await processFiles(files);
   };
 
-  const handleDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
-      setDragActive(true);
-    } else if (e.type === "dragleave") {
-      setDragActive(false);
-    }
+  const handleDrag = (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setDragActive(event.type === 'dragenter' || event.type === 'dragover');
   };
 
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const handleDrop = async (event: React.DragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
     setDragActive(false);
 
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      const ext = file.name.split('.').pop()?.toLowerCase();
-      if (ext === 'xlsx' || ext === 'csv') {
-        await processFile(file);
-      } else {
-        setError('Only .xlsx and .csv files are supported.');
-      }
+    const files = Array.from(event.dataTransfer.files ?? []);
+    if (!files.length) return;
+    const invalid = files.some(file => !['xlsx', 'csv'].includes(file.name.split('.').pop()?.toLowerCase() ?? ''));
+    if (invalid) {
+      setError('Only .xlsx and .csv files are supported.');
+      return;
+    }
+    await processFiles(files);
+  };
+
+  const toggleSheet = (sheetName: string) => {
+    setSelectedSheets(current =>
+      current.includes(sheetName)
+        ? current.filter(name => name !== sheetName)
+        : [...current, sheetName],
+    );
+  };
+
+  const continueWithSheets = async () => {
+    if (!ingestResult || !selectedSheets.length) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await apiCall('/sharesync/select-sheet', {
+        run_id: ingestResult.run_id,
+        sheet_names: selectedSheets,
+        mode: selectedSheets.length > 1 ? 'merge' : 'single',
+      });
+      onNext(ingestResult.run_id);
+    } catch (err: any) {
+      setError(err.message);
+      setLoading(false);
     }
   };
 
@@ -69,11 +108,29 @@ export default function FileIngestionCard({ onNext, onCancel }: FileIngestionCar
 
       {loading ? (
         <div className="skeleton-container">
-          <div className="skeleton" style={{ height: '20px', width: '100%', marginBottom: '10px' }}></div>
-          <div className="skeleton" style={{ height: '60px', width: '100%' }}></div>
+          <div className="skeleton" style={{ height: '20px', width: '100%', marginBottom: '10px' }} />
+          <div className="skeleton" style={{ height: '60px', width: '100%' }} />
+        </div>
+      ) : ingestResult ? (
+        <div className="sheet-selection">
+          <p className="sheet-selection-title">Choose the sheets to import</p>
+          {ingestResult.sheets.map(sheet => (
+            <label className="sheet-option" key={sheet.name}>
+              <input
+                type="checkbox"
+                checked={selectedSheets.includes(sheet.name)}
+                onChange={() => toggleSheet(sheet.name)}
+              />
+              <span>
+                <strong>{sheet.original_name || sheet.name}</strong>
+                {sheet.file_name && <small>{sheet.file_name}</small>}
+                <small>{sheet.rows} rows × {sheet.columns} columns</small>
+              </span>
+            </label>
+          ))}
         </div>
       ) : (
-        <div 
+        <div
           className={`drop-zone ${dragActive ? 'active' : ''}`}
           onDragEnter={handleDrag}
           onDragOver={handleDrag}
@@ -82,10 +139,11 @@ export default function FileIngestionCard({ onNext, onCancel }: FileIngestionCar
           onClick={() => fileInputRef.current?.click()}
         >
           <Folder size={48} className="folder-icon" />
-          <p className="drop-title">Drop your file here</p>
+          <p className="drop-title">Drop your files here</p>
           <p className="drop-subtitle">or click to browse — .xlsx or .csv</p>
           <input
             type="file"
+            multiple
             accept=".xlsx,.csv"
             id="wizard-file-upload"
             ref={fileInputRef}
@@ -97,6 +155,15 @@ export default function FileIngestionCard({ onNext, onCancel }: FileIngestionCar
 
       <div className="card-footer">
         <button className="cancel-btn" onClick={onCancel} disabled={loading}>Cancel this step</button>
+        {ingestResult && (
+          <button
+            className="primary-btn"
+            onClick={continueWithSheets}
+            disabled={loading || selectedSheets.length === 0}
+          >
+            Continue
+          </button>
+        )}
       </div>
     </div>
   );
